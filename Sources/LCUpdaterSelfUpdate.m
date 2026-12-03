@@ -18,7 +18,7 @@
 #import <unistd.h>
 
 NSString * const LCUpdaterSelfUpdateRepoDefaultsKey = @"LCAppUpdaterSelfUpdateRepo";
-NSString * const LCUpdaterSelfUpdateDefaultRepo = @"RainHuih/LCAppUpdater";
+NSString * const LCUpdaterSelfUpdateDefaultRepo = @"wdlaoshu/LCAppUpdater";
 NSString * const LCUpdaterSelfUpdateDidChangeNotification = @"LCUpdaterSelfUpdateDidChange";
 
 typedef id (*LCIdImp)(id, SEL);
@@ -244,7 +244,7 @@ static NSString *LCStripTag(NSString *tag) {
 }
 
 /// 1.5.1 product decision: the self-update repo is FIXED to the default
-/// RainHuih/LCAppUpdater and is not changeable in the UI. The getter
+/// wdlaoshu/LCAppUpdater and is not changeable in the UI. The getter
 /// always returns the default, so a stale custom value saved by an
 /// earlier build can never switch the repo. The setter is a no-op kept
 /// for source compatibility. (LCNormalizeRepo is still used by

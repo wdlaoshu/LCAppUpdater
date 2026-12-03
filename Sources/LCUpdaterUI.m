@@ -295,7 +295,7 @@ static NSString * const LCUpdaterSourcesDidChangeNotification = @"LCUpdaterSourc
 
 // Tweaks tab view controllers (defined below the tab-wiring function;
 // declared up here so presentManager can reference them).
-@interface LCUpdaterTweakSourceViewController : UITableViewController
+@interface LCUpdaterTweakSourceViewController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 - (instancetype)initWithItem:(LCUpdaterTweakItem *)item
                   presetKind:(nullable NSString *)kind
                    presetURL:(nullable NSString *)url
@@ -307,7 +307,9 @@ static NSString * const LCUpdaterSourcesDidChangeNotification = @"LCUpdaterSourc
 @property (nonatomic, copy, nullable) void (^onSaved)(void);
 /// Called when the editor is dismissed either way (1.5.15): the import
 /// flow chains its restart prompt behind this, so cancelling the editor
-/// does not swallow the prompt.
+/// does not swallow the prompt. 1.5.16: also fires when the sheet is
+/// dismissed interactively (swipe down), via the presentation controller
+/// delegate — that path used to skip every callback.
 @property (nonatomic, copy, nullable) void (^onDismissed)(void);
 @end
 
@@ -3783,10 +3785,24 @@ static void LCUpdaterPresentAddSource(UIViewController *host) {
 
 #pragma mark - Plugin self-update helpers
 
-static void LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message) {
+/// Joins two complete localized sentences. English needs the separating
+/// space after the first full stop; Chinese does not want one.
+static NSString *LCUpdaterJoinSentences(NSString *first, NSString *second) {
+    if (!first.length) {
+        return second ?: @"";
+    }
+    if (!second.length) {
+        return first;
+    }
+    return [first stringByAppendingFormat:@"%@%@", LCUpdaterUsesEnglish() ? @" " : @"", second];
+}
+
+/// Returns YES only when the prompt was actually presented, so callers can
+/// avoid marking a one-per-session prompt as consumed when the host is busy.
+static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message) {
     UIViewController *presenter = LCUpdaterHostTopViewController() ?: host;
-    if (!presenter) {
-        return;
+    if (!presenter || presenter.presentedViewController) {
+        return NO;
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"需要重启")
                                                                    message:message
@@ -3804,6 +3820,7 @@ static void LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message
         }
     }]];
     [presenter presentViewController:alert animated:YES completion:nil];
+    return YES;
 }
 
 static void LCUpdaterStartPluginInstall(UIViewController *host) {
@@ -5892,7 +5909,8 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     NSDictionary<NSString *, NSNumber *> *_folderCounts;
     NSMutableDictionary<NSString *, LCUpdaterTweakUpdateInfo *> *_updateResults;
     BOOL _checkingAll;
-    BOOL _didShowRestartPrompt; // 1.5.15: one restart prompt per page session, even for multi-file picks
+    BOOL _didShowRestartPrompt; // 1.5.15/1.5.16: one restart prompt per page session, even for multi-file picks
+    BOOL _didShowNextLaunchNote; // 1.5.16: folder-tweak note, tracked separately from the restart prompt
     UIBarButtonItem *_checkAllItem;
     UIRefreshControl *_refresh;
 }
@@ -6143,15 +6161,31 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         }];
     [self.navigationController pushViewController:page animated:YES];
 }
-- (void)showErrorMessage:(NSString *)message {
+- (void)showErrorMessage:(NSString *)message completion:(nullable void (^)(void))completion {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        if (!completion) {
+            return;
+        }
+        // The handler runs while the alert is still on screen; present the
+        // follow-up on the next runloop turn so UIKit has finished
+        // dismissing it.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion();
+        });
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
+- (void)showErrorMessage:(NSString *)message {
+    [self showErrorMessage:message completion:nil];
+}
+- (void)showError:(NSError *)error completion:(nullable void (^)(void))completion {
+    [self showErrorMessage:error.localizedDescription ?: LCLocalized(@"未知错误") completion:completion];
+}
 - (void)showError:(NSError *)error {
-    [self showErrorMessage:error.localizedDescription ?: LCLocalized(@"未知错误")];
+    [self showError:error completion:nil];
 }
 - (void)toggleItem:(LCUpdaterTweakItem *)item enabled:(BOOL)enabled {
     NSError *error = nil;
@@ -6395,11 +6429,15 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 // 1.5.15: shared by imports and toggles — one prompt per page session.
 // A restart pending from the first change covers later ones, and a
 // second prompt would stack on the first.
+// 1.5.16: "restart needed" and "takes effect next launch" are tracked
+// separately. A folder-tweak import used to consume the single restart
+// flag even though it needs no restart, so the next global import got no
+// prompt at all. Each flag is also only set once its alert was really
+// presented.
 - (void)showRestartPromptForItems:(NSArray<LCUpdaterTweakItem *> *)items title:(NSString *)title line:(NSString *)line {
-    if (items.count == 0 || _didShowRestartPrompt) {
+    if (items.count == 0) {
         return;
     }
-    _didShowRestartPrompt = YES;
     BOOL needsRestart = NO;
     for (LCUpdaterTweakItem *item in items) {
         if (item.isGlobal) {
@@ -6408,14 +6446,23 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         }
     }
     if (needsRestart) {
-        LCUpdaterShowRestartPrompt(self, [line stringByAppendingString:LCLocalized(@"请重启 LiveContainer 后生效。")]);
-    } else {
-        UIAlertController *result = [UIAlertController alertControllerWithTitle:title
-                                                                        message:[line stringByAppendingString:LCLocalized(@"下次启动对应 App 时生效。")]
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-        [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-        [self presentViewController:result animated:YES completion:nil];
+        if (_didShowRestartPrompt) {
+            return;
+        }
+        if (LCUpdaterShowRestartPrompt(self, LCUpdaterJoinSentences(line, LCLocalized(@"请重启 LiveContainer 后生效。")))) {
+            _didShowRestartPrompt = YES;
+        }
+        return;
     }
+    if (_didShowNextLaunchNote || _didShowRestartPrompt || self.presentedViewController) {
+        return;
+    }
+    _didShowNextLaunchNote = YES;
+    UIAlertController *result = [UIAlertController alertControllerWithTitle:title
+                                                                    message:LCUpdaterJoinSentences(line, LCLocalized(@"下次启动对应 App 时生效。"))
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:result animated:YES completion:nil];
 }
 - (void)importLocalFile:(NSURL *)url {
     __weak typeof(self) weakSelf = self;
@@ -6610,18 +6657,25 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                             }
                             // 1.5.15: the restart prompt runs after the
                             // save-source flow, so binding the source is
-                            // never lost to an immediate restart. On a
-                            // signing failure the error stays the news.
-                            void (^afterOffer)(void) = nil;
+                            // never lost to an immediate restart.
+                            // 1.5.16: a signing failure still offers the
+                            // source, but only after the error alert is
+                            // dismissed — presenting both in the same
+                            // runloop used to drop the offer silently,
+                            // since UIKit allows one presented VC at a
+                            // time.
                             if (importError) {
-                                [controller showError:importError];
-                            } else {
-                                LCUpdaterNotifyHaptic(YES);
-                                afterOffer = ^{
-                                    [controller showImportFinishedForItems:@[item]];
-                                };
+                                __weak LCUpdaterTweaksViewController *weakController = controller;
+                                [controller showError:importError completion:^{
+                                    [weakController offerSaveGitHubSourceForItem:item repo:repo version:info.version completion:nil];
+                                }];
+                                return;
                             }
-                            [controller offerSaveGitHubSourceForItem:item repo:repo version:info.version completion:afterOffer];
+                            LCUpdaterNotifyHaptic(YES);
+                            __weak LCUpdaterTweaksViewController *weakController = controller;
+                            [controller offerSaveGitHubSourceForItem:item repo:repo version:info.version completion:^{
+                                [weakController showImportFinishedForItems:@[item]];
+                            }];
                         }];
                     }];
                 });
@@ -6673,18 +6727,25 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                 }
                 // 1.5.15: same as the GitHub import — the restart prompt
                 // runs after the save-source flow.
-                void (^afterOffer)(void) = nil;
+                // 1.5.16: on a signing failure, show the error first and
+                // offer the source from its dismissal; two presentations
+                // in one runloop lose the second one.
+                __weak LCUpdaterTweaksViewController *weakController = controller;
                 if (error) {
-                    [controller showError:error];
-                } else {
-                    LCUpdaterNotifyHaptic(YES);
-                    afterOffer = ^{
-                        [controller showImportFinishedForItems:items];
-                    };
+                    [controller showError:error completion:^{
+                        if (items.count == 1 && kind.length) {
+                            [weakController offerSaveSourceForItem:items.firstObject kind:kind urlString:url.absoluteString completion:nil];
+                        }
+                    }];
+                    return;
                 }
+                LCUpdaterNotifyHaptic(YES);
+                void (^afterOffer)(void) = ^{
+                    [weakController showImportFinishedForItems:items];
+                };
                 if (items.count == 1 && kind.length) {
                     [controller offerSaveSourceForItem:items.firstObject kind:kind urlString:url.absoluteString completion:afterOffer];
-                } else if (afterOffer) {
+                } else {
                     afterOffer();
                 }
             }];
@@ -7607,6 +7668,14 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     UILabel *_previewLabel;
     BOOL _previewing;
     BOOL _matchingSHA; // 1.5.11: direct/.deb save is matching the SHA
+    // 1.5.16: the editor can go away while an async save step is running —
+    // via Cancel or by swiping the sheet down. Both set _cancelled, and
+    // every completion checks it before saving/presenting, so a dismissed
+    // editor can never write a source or re-present an alert.
+    BOOL _cancelled;
+    // onDismissed must run exactly once per editor (the import flow chains
+    // its restart prompt behind it).
+    BOOL _didNotifyDismissed;
 }
 - (instancetype)initWithItem:(LCUpdaterTweakItem *)item
                   presetKind:(NSString *)kind
@@ -7642,12 +7711,51 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
                                                                              target:self
                                                                              action:@selector(saveTapped)];
 }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // 1.5.16: catch the interactive (swipe-down) dismissal. A pageSheet
+    // dismissed by the user never calls any of our code, which used to
+    // lose the 1.5.15 restart prompt for an import done right before.
+    // The delegate is weak, so the page can point it at itself.
+    self.navigationController.presentationController.delegate = self;
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    (void)presentationController;
+    _cancelled = YES;
+    [self notifyDismissedOnce];
+}
+/// Runs the editor's onDismissed at most once, whatever closed the page.
+- (void)notifyDismissedOnce {
+    if (_didNotifyDismissed) {
+        return;
+    }
+    _didNotifyDismissed = YES;
+    if (self.onDismissed) {
+        self.onDismissed();
+    }
+}
+/// Dismisses the whole editor from its presenter. Dismissing from inside
+/// the navigation controller would dismiss an alert the page happens to be
+/// showing instead of the editor (UIKit dismisses the receiver's presented
+/// controller), which used to leave the sheet on screen.
+- (void)dismissEditorWithCompletion:(nullable void (^)(void))completion {
+    UIViewController *presenter = self.presentingViewController;
+    if (!presenter) {
+        // Safety net: never leave the editor on screen when UIKit cannot
+        // tell us who presented it.
+        UIViewController *fallback = self.navigationController ?: self;
+        [fallback dismissViewControllerAnimated:YES completion:completion];
+        return;
+    }
+    [presenter dismissViewControllerAnimated:YES completion:completion];
+}
 - (void)cancel {
-    void (^onDismissed)(void) = [self.onDismissed copy];
-    [self dismissViewControllerAnimated:YES completion:^{
-        if (onDismissed) {
-            onDismissed();
-        }
+    _cancelled = YES;
+    // Deliberately retain self in the completion: the callback must still
+    // run if UIKit has already released the presented controller by the
+    // time the dismissal animation finishes.
+    [self dismissEditorWithCompletion:^{
+        [self notifyDismissedOnce];
     }];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -7833,14 +7941,13 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     [self dismissAndNotifySaved];
 }
 - (void)dismissAndNotifySaved {
-    __weak typeof(self) weakSelf = self;
-    [self dismissViewControllerAnimated:YES completion:^{
-        if (weakSelf.onSaved) {
-            weakSelf.onSaved();
+    // Same reasoning as -cancel: keep the callbacks alive across the
+    // dismissal, they are the only signal that the save finished.
+    [self dismissEditorWithCompletion:^{
+        if (self.onSaved) {
+            self.onSaved();
         }
-        if (weakSelf.onDismissed) {
-            weakSelf.onDismissed();
-        }
+        [self notifyDismissedOnce];
     }];
 }
 - (void)resolveGitHubAssetAndSave:(LCUpdaterTweakSource *)source {
@@ -7852,6 +7959,13 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     [[LCUpdaterSelfUpdate sharedUpdater] fetchDylibAssetNamesForRepo:source.repo completion:^(NSArray<NSString *> *names, NSError *error) {
         LCUpdaterTweakSourceViewController *strongSelf = weakSelf;
         if (!strongSelf) {
+            return;
+        }
+        // 1.5.16: the user may have cancelled (or swiped the sheet away)
+        // while the Release history was loading. Do not save a source the
+        // user no longer wants, and never present an alert on a page that
+        // is already gone.
+        if (strongSelf->_cancelled) {
             return;
         }
         strongSelf->_previewing = NO;
@@ -7896,6 +8010,9 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
                 if (!strongSelf) {
                     return;
                 }
+                if (strongSelf->_cancelled) {
+                    return;
+                }
                 source.assetName = name;
                 strongSelf->_assetField.text = name;
                 [strongSelf finishSavingSource:source];
@@ -7916,6 +8033,13 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     [[LCUpdaterTweakManager sharedManager] autoMatchSHAForItem:_item completion:^(BOOL success, NSString *message) {
         LCUpdaterTweakSourceViewController *strongSelf = weakSelf;
         if (!strongSelf) {
+            return;
+        }
+        // 1.5.16: cancelled/dismissed while the SHA was being matched. The
+        // source is already saved at this point, so there is nothing to
+        // undo — just do not dismiss again or show an alert over the
+        // caller's page.
+        if (strongSelf->_cancelled) {
             return;
         }
         strongSelf->_matchingSHA = NO;

@@ -4,7 +4,14 @@
 
 这是我自己通过 Vibe Coding 折腾 LiveContainer 时写的宿主侧源管理与更新插件，主要用于学习和验证 LiveContainer 的插件机制。把 `LCAppUpdater.dylib` 注入 LiveContainer **自身** 后，可以检查已安装应用的更新、浏览软件源、管理 JSON 源和 GitHub 仓库源，并交给 LiveContainer 原生安装流程。
 
-版本：1.5.17　许可：MIT　最低系统：iOS 15+　架构：arm64
+版本：1.5.18　许可：MIT　最低系统：iOS 15+　架构：arm64
+
+## 1.5.18 更新说明（源页换成网格视图；融合 LCSourceGrid）
+
+- **LC 的「源」页换成网格**：融合了 LCSourceGrid——顶部源胶囊（或两级源卡片）、3/4 列网格与卡片列表三种布局、搜索、排序（默认 / 最新 / A-Z）、应用详情与版本选择，列表不再有 LC 自带的条数截断。右下角浮动按钮可在网格和 LC 原生列表之间切换，选择会记住。
+- **和 1.5.17 的缓存共用一套**：网格不再用自己的一份抓取和缓存，直接走插件的源服务——同一份 `AltStoreSourceCache`、同一套 15 分钟 TTL，所以 LC 源页、网格、插件的「软件源」页三处打开都是秒开，也不会各拉一遍。
+- **入口**：去掉了 1.5.17 注入在导航栏的「管理」（真机上不显示）。进插件改回长按底部标签栏；源页的日常浏览用网格，右下角按钮可切回原生列表。
+- 其他不变：应用更新、插件页、自身更新、配置备份都和 1.5.17 一样。
 
 ## 1.5.17 更新说明（源页不再每次都刷新；入口移到 LC 的源页）
 
@@ -194,7 +201,7 @@
   - 可将 GitHub 仓库绑定到已安装应用的 `bundleIdentifier`；未绑定时会按名称做模糊匹配，以参与更新检查。
   - 可选配置 GitHub Personal Access Token，避免未登录时每小时 60 次的 API 限制。
   - 点按来源进入独立详情页，可查看源内应用、绑定/解绑 GitHub 仓库或删除来源；删除前会确认。
-- **源页「管理」入口**：在 LiveContainer 的「源」页刷新按钮旁边注入一个「管理」按钮，点开直接进入插件的源管理页（添加 / 删除 / 查看源与缓存状态）。不再有应用页悬浮按钮；长按底部标签栏仍是备用入口。
+- **源页网格视图**：LiveContainer 的「源」页由网格界面接管——顶部源胶囊 / 两级源卡片、3/4 列网格与卡片列表、搜索、排序、应用详情与版本选择，支持手动添加源，安装仍走 LC 原生流程；右下角浮动按钮可随时切回 LC 原生列表。没有应用页悬浮按钮；长按底部标签栏进入插件的五标签界面。
 - **不再创建虚拟 App 图标**：升级后会自动清理旧版本写入的 `Documents/Applications/LCAppUpdater.app`；长按 LiveContainer 底部标签栏可作为备用入口（1.3.0 另有窗口级兜底，见下）。
 - 安装时会先关闭本插件界面，再通过 `livecontainer://install?url=…`（失败时回退 `InstallAppNotification`）交给 LiveContainer 处理，**不会自行覆盖安装包**。
 - **插件自更新**：在「设置 → 插件更新」可检查并安装 LCAppUpdater 自身的新版本。更新仓库固定为 `wdlaoshu/LCAppUpdater`，不能在界面中修改。若仓库是私有的，未填写 Token 时检查会得到 404，需要在设置中填写具备 Contents: Read 权限的 GitHub Token（沿用已有的 `LCAppUpdaterGitHubToken`）。下载后会严格校验是否为 arm64 dylib（fat binary 也必须有有效的 arm64 dylib slice），并校验 Release 声明的大小和 SHA-256，再原子替换 `Documents/Tweaks/LCAppUpdater.dylib`，用 LiveContainer 的 ZSign 重新签名，然后提示重启。打开本界面时会在后台自动检查；若有新版本，设置页顶部卡片会显示提示。
@@ -234,13 +241,13 @@ sh Tests/run_tests.sh
 4. 打开 **设置**，连点底部版本号 **5 次**，进入 Developer Settings。
 5. 打开 **向LiveContainer加载模块**（`Load Tweaks to LiveContainer Itself` / `LCLoadTweaksToSelf`）。
 6. **彻底退出** LiveContainer（从多任务中划掉），再重新打开。
-7. 重新打开后，切到 LiveContainer 的**源**页，刷新按钮旁边应出现「管理」。点它打开插件；长按底部标签栏也可以。
+7. 重新打开后，切到 LiveContainer 的**源**页，应看到网格视图；右下角按钮可在网格和 LC 原生列表之间切换。要进插件的五标签界面，长按底部标签栏约 1 秒。
 
 请注意：打开「向LiveContainer加载模块」后，**全局 Tweaks 目录里所有合格模块都会加载进 LC 主界面**。不兼容的模块可能导致 LC 无法启动。
 
 ## 使用说明
 
-- **打开本插件**：在 LiveContainer 的「源」页点刷新按钮旁的「管理」，进入后默认停在「更新」标签；长按底部标签栏（约 1 秒）也可以。
+- **打开本插件**：长按 LiveContainer 底部标签栏约 1 秒，进入后默认停在「更新」标签。源页的网格视图由右下角按钮切换网格 / 原生列表。
 - **添加源**：在「设置 → 源管理」点右上角 `+`，也可以从空白的「更新 / 软件源」页直接添加。粘贴 JSON 地址或 GitHub 链接，插件会提示将添加为哪一类。
 - **JSON 源**会同步进 LiveContainer 自带的「源」列表；在本插件里删除，也会从 LC 的列表中移除。
 - **GitHub 源**只由本插件管理。建议把仓库绑定到对应已安装应用，更新检测会更准确。
@@ -252,7 +259,7 @@ sh Tests/run_tests.sh
 
 ### 找不到插件入口了
 
-现在有两个入口：「源」页刷新按钮旁的「管理」，以及长按底部标签栏。如果「管理」没出现，先确认停在 LiveContainer 的「源」页首屏（不是某个源详情里）——按钮是注入到该页导航栏的，LC 重建导航栏后最多 0.5 秒会补回来。如果两个入口都没有，删掉 `Documents/Tweaks/LCAppUpdater.dylib`（或改名加 `.disabled`）后重新导入即可恢复，不用先装回旧版本。
+插件入口是长按 LiveContainer 底部标签栏（约 1 秒，含窗口级兜底）。源页的网格是另一个界面，和插件入口无关：右下角浮动按钮切换网格 / 原生列表。如果长按没反应，删掉 `Documents/Tweaks/LCAppUpdater.dylib`（或改名加 `.disabled`）后重新导入即可恢复，不用先装回旧版本。
 
 ### 启用插件后 LiveContainer 无法启动或主界面异常：
 
@@ -268,6 +275,6 @@ JSON 源缓存位于 `Library/Caches/AltStoreSourceCache/`（与 LiveContainer �
 - 仅在 LiveContainer **宿主 UI** 中运行。进入访客 App 或 LiveProcess 时会立即退出，避免干扰子应用。
 - 不修改 LiveContainer 源码，也不使用脆弱的 SwiftUI 私有 Hook。
 - 多个页面共用同一套刷新状态：刷新进行中再次触发只会合并等待，不会重复请求所有软件源。
-- 入口是注入到 LiveContainer「源」页导航栏的「管理」按钮（只改导航项，不改页面视图；LC 重建导航栏后 0.5 秒内补回），以及长按底部标签栏的备用入口（标准 UITabBar 挂接 + 窗口级兜底，底部约 100pt 区域长按 0.65 秒）。
+- 源页网格（融合自 LCSourceGrid）以子控制器覆盖在 LC 的源页上，0.25 秒检测一次保证在源页显示；它不修改 LC 自己的视图层级，右下角浮动按钮可随时切回原生列表。插件入口仍是长按底部标签栏（标准 UITabBar 挂接 + 窗口级兜底，底部约 100pt 区域长按 0.65 秒）。
 - 不再创建虚拟 App 条目，也不再拦截应用启动或签名流程；旧版本留下的 `LCAppUpdater.app` 会在插件启动时删除。
 - 本项目为个人研究、自用的 Vibe Coding 代码，MIT 许可，未复制其他 AGPL 项目的源码。

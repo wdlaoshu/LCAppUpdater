@@ -32,9 +32,9 @@ void LCUpdaterClearLegacyFloatingButtonPreference(void);
 BOOL LCUpdaterFallbackTabBarFound(void);
 BOOL LCUpdaterFallbackWindowAttached(void);
 
-/// Entry points since 1.5.17: a "管理" button injected next to the refresh
-/// button on LiveContainer's Sources page, plus the long-press tab-bar
-/// fallback. The Apps-page floating pill was removed at the user's request.
+/// Entry point since 1.5.18: long-press on LiveContainer's tab bar. The
+/// Apps-page floating pill and the 1.5.17 nav-bar button were both removed;
+/// the Sources page itself is now the grid overlay (LCUpdaterSourceGrid.m).
 
 #ifdef __cplusplus
 }

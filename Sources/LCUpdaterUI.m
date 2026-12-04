@@ -13,8 +13,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// 1.5.17: the Apps-page floating pill is gone; the entry is the
-// "管理" button on LiveContainer's Sources page (LCUpdaterSourcesEntry).
+// Entries since 1.5.18: the sources grid overlay (LCUpdaterSourceGrid.m)
+// plus the long-press tab-bar fallback. No floating pill on the Apps page.
 
 #pragma mark - Helpers
 
@@ -5309,198 +5309,6 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 }
 @end
 
-#pragma mark - Sources entry (1.5.17)
-
-/// LiveContainer's localized "Sources" title, so the entry button is only
-/// injected on the real Sources tab and works in either language.
-static NSString *LCUpdaterLCSourcesTitle(void) {
-    Class defaults = [NSUserDefaults class];
-    SEL selector = NSSelectorFromString(@"lcMainBundle");
-    if ([defaults respondsToSelector:selector]) {
-        NSBundle *bundle = ((id (*)(id, SEL))objc_msgSend)(defaults, selector);
-        if ([bundle isKindOfClass:[NSBundle class]]) {
-            NSString *title = [bundle localizedStringForKey:@"lc.tabView.sources" value:@"Sources" table:nil];
-            if (title.length) {
-                return title;
-            }
-        }
-    }
-    return @"Sources";
-}
-
-static UITabBarController *LCUpdaterFindHostTabBar(UIViewController *controller) {
-    if (!controller) {
-        return nil;
-    }
-    if ([controller isKindOfClass:[UITabBarController class]]) {
-        return (UITabBarController *)controller;
-    }
-    for (UIViewController *child in controller.childViewControllers) {
-        UITabBarController *found = LCUpdaterFindHostTabBar(child);
-        if (found) {
-            return found;
-        }
-    }
-    return nil;
-}
-
-/// The Sources page currently on screen, or nil (another tab, a pushed
-/// page, a guest app, or one of our own sheets). This runs on a timer, so
-/// it only looks at the tab bar's selected navigation controller.
-static UIViewController *LCUpdaterSourcesHost(void) {
-    if (!LCUpdaterIsHostUI()) {
-        return nil;
-    }
-    UIWindowScene *scene = LCUpdaterActiveScene();
-    if (!scene) {
-        return nil;
-    }
-    UIWindow *host = nil;
-    for (UIWindow *window in scene.windows) {
-        if (window.hidden || !window.rootViewController || window.windowLevel != UIWindowLevelNormal) {
-            continue;
-        }
-        host = window;
-        if (window.isKeyWindow) {
-            break;
-        }
-    }
-    if (!host || host.rootViewController.presentedViewController) {
-        return nil;
-    }
-    UITabBarController *tabs = LCUpdaterFindHostTabBar(host.rootViewController);
-    if (!tabs || ![tabs.selectedViewController isKindOfClass:[UINavigationController class]]) {
-        return nil;
-    }
-    UINavigationController *nav = (UINavigationController *)tabs.selectedViewController;
-    if (nav.viewControllers.count != 1) {
-        return nil;
-    }
-    UIViewController *top = nav.topViewController;
-    NSString *title = top.navigationItem.title ?: top.title;
-    return [title isEqualToString:LCUpdaterLCSourcesTitle()] ? top : nil;
-}
-
-/// Keeps a "管理" button next to LiveContainer's own refresh button on the
-/// Sources page. SwiftUI owns that navigation bar, so the item is re-added
-/// whenever SwiftUI rebuilt the bar without it (the refresh spinner toggles
-/// the leading item). Only the navigation item is touched, never the page's
-/// view hierarchy.
-@interface LCUpdaterSourcesEntry : NSObject
-+ (instancetype)sharedEntry;
-- (void)start;
-- (void)stop;
-@end
-
-@implementation LCUpdaterSourcesEntry {
-    NSTimer *_timer;
-    UIBarButtonItem *_manageItem;
-}
-
-+ (instancetype)sharedEntry {
-    static LCUpdaterSourcesEntry *instance;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        instance = [[LCUpdaterSourcesEntry alloc] init];
-    });
-    return instance;
-}
-
-- (UIBarButtonItem *)manageItem {
-    if (!_manageItem) {
-        _manageItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"管理")
-                                                      style:UIBarButtonItemStylePlain
-                                                     target:self
-                                                     action:@selector(openSources)];
-    }
-    return _manageItem;
-}
-
-- (void)start {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self start];
-        });
-        return;
-    }
-    if (_timer) {
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *timer) {
-        [weakSelf attachIfNeeded];
-    }];
-    timer.tolerance = 0.2;
-    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-    _timer = timer;
-    [self attachIfNeeded];
-}
-
-- (void)stop {
-    [_timer invalidate];
-    _timer = nil;
-}
-
-- (void)attachIfNeeded {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self attachIfNeeded];
-        });
-        return;
-    }
-    UIViewController *sources = LCUpdaterSourcesHost();
-    UINavigationItem *item = sources.navigationItem;
-    if (!item) {
-        return;
-    }
-    UIBarButtonItem *button = [self manageItem];
-    NSArray<UIBarButtonItem *> *existing = item.leftBarButtonItems;
-    if (existing.count == 0 && item.leftBarButtonItem) {
-        existing = @[item.leftBarButtonItem];
-    }
-    if ([existing containsObject:button]) {
-        return;
-    }
-    NSMutableArray<UIBarButtonItem *> *items = [existing mutableCopy] ?: [NSMutableArray array];
-    // Directly after LiveContainer's refresh button, never replacing it.
-    [items insertObject:button atIndex:MIN((NSUInteger)1, items.count)];
-    item.leftBarButtonItems = items;
-}
-
-- (void)openSources {
-    UIViewController *host = LCUpdaterHostTopViewController();
-    if (!host || [host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
-        return;
-    }
-    LCUpdaterSourcesViewController *sources =
-        [[LCUpdaterSourcesViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    sources.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
-                                                      target:sources
-                                                      action:@selector(lc_dismissSourcesModal)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sources];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    if (@available(iOS 15.0, *)) {
-        if (nav.sheetPresentationController) {
-            nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
-            nav.sheetPresentationController.prefersGrabberVisible = YES;
-        }
-    }
-    [host presentViewController:nav animated:YES completion:nil];
-}
-
-@end
-
-@interface LCUpdaterSourcesViewController (LCUpdaterModal)
-- (void)lc_dismissSourcesModal;
-@end
-
-@implementation LCUpdaterSourcesViewController (LCUpdaterModal)
-- (void)lc_dismissSourcesModal {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-@end
-
 #pragma mark - Manager
 
 @interface LCUpdaterUI ()
@@ -5528,14 +5336,14 @@ static UIViewController *LCUpdaterSourcesHost(void) {
     if (!LCUpdaterIsHostUI()) {
         return;
     }
-    // 1.5.17: no floating pill any more. The entry is the "管理" button on
-    // LiveContainer's Sources page; the long-press tab-bar fallback stays.
-    [[LCUpdaterSourcesEntry sharedEntry] start];
+    // 1.5.18: the sources page is owned by the grid overlay
+    // (LCUpdaterSourceGrid.m); this hook only keeps the long-press tab-bar
+    // fallback in place so the plugin itself is always reachable.
     LCUpdaterAttachFallbackGestures();
 }
 
 - (void)removeOverlay {
-    [[LCUpdaterSourcesEntry sharedEntry] stop];
+    // Nothing to tear down: the grid overlay manages its own lifecycle.
 }
 
 - (void)reloadOverlayPreference {

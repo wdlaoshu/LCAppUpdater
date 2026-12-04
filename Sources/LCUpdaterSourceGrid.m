@@ -1104,11 +1104,12 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     [_refreshButton addTarget:self action:@selector(tapRefresh) forControlEvents:UIControlEventTouchUpInside];
     _refreshButton.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // 1.5.19: direct entry to the plugin's own Sources page (add / remove /
-    // per-source status) instead of asking the user to long-press the tab bar.
+    // 1.5.20: opens the plugin's main interface (Updates tab) — updates,
+    // installed apps, sources, tweaks and settings — instead of relying on
+    // the long-press tab-bar gesture.
     _pluginSourcesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_pluginSourcesButton setImage:[UIImage systemImageNamed:@"tray.full"] forState:UIControlStateNormal];
-    _pluginSourcesButton.accessibilityLabel = @"插件软件源";
+    [_pluginSourcesButton setImage:[UIImage systemImageNamed:@"arrow.down.circle"] forState:UIControlStateNormal];
+    _pluginSourcesButton.accessibilityLabel = @"管理与更新";
     [_pluginSourcesButton addTarget:self action:@selector(tapPluginSources) forControlEvents:UIControlEventTouchUpInside];
     _pluginSourcesButton.translatesAutoresizingMaskIntoConstraints = NO;
 
@@ -1354,7 +1355,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 }
 
 - (void)tapPluginSources {
-    [[LCUpdaterUI sharedUI] presentSourcesPage];
+    [[LCUpdaterUI sharedUI] presentManager];
 }
 
 - (void)tapCycleLayout {

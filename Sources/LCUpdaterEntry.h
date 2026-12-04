@@ -20,8 +20,9 @@ void LCUpdaterClearStaleEntrySelection(void);
 /// Attach a long-press on the host tab bar as a fallback entry.
 void LCUpdaterAttachFallbackGestures(void);
 
-BOOL LCUpdaterFloatingButtonEnabled(void);
-void LCUpdaterSetFloatingButtonEnabled(BOOL enabled);
+/// Deletes the stale pre-1.3.0 floating-button switch. The switch itself
+/// was removed long ago; the key is still cleared so an old "off" cannot
+/// confuse anything. The pill was removed entirely in 1.5.17.
 void LCUpdaterClearLegacyFloatingButtonPreference(void);
 
 /// Diagnostic state for the long-press fallback entry (Settings shows this).
@@ -31,12 +32,9 @@ void LCUpdaterClearLegacyFloatingButtonPreference(void);
 BOOL LCUpdaterFallbackTabBarFound(void);
 BOOL LCUpdaterFallbackWindowAttached(void);
 
-/// Product decision (1.3.0): the floating pill is always shown on LC's Apps
-/// page and cannot be hidden. LCUpdaterFloatingButtonEnabled() therefore
-/// always returns YES; the old LCAppUpdaterShowFloatingButton default is
-/// ignored and deleted at startup (see LCUpdaterClearLegacyFloatingButtonPreference).
-/// LCUpdaterSetFloatingButtonEnabled() is kept as a no-op for source
-/// compatibility only. The long-press tab-bar entry remains as a backup.
+/// Entry points since 1.5.17: a "管理" button injected next to the refresh
+/// button on LiveContainer's Sources page, plus the long-press tab-bar
+/// fallback. The Apps-page floating pill was removed at the user's request.
 
 #ifdef __cplusplus
 }

@@ -13,89 +13,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-static const CGFloat kFloatingButtonMargin = 10.0;
-static const CGFloat kFloatingButtonBottomClearance = 72.0;
-static const CGFloat kFloatingButtonSize = 36.0;
-static NSString * const kPillSideKey = @"LCAppUpdater.pillSnapRight";
-static NSString * const kPillYKey = @"LCAppUpdater.pillY";
-
-@interface LCUpdaterFloatingButton : UIButton
-@end
-
-@implementation LCUpdaterFloatingButton
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    CGFloat extraY = MAX(0.0, (44.0 - CGRectGetHeight(self.bounds)) / 2.0);
-    return CGRectContainsPoint(CGRectInset(self.bounds, -6.0, -extraY), point);
-}
-
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    self.alpha = highlighted ? 0.78 : 1.0;
-}
-@end
-
-static NSString *LCUpdaterAppListTitle(void) {
-    Class defaults = [NSUserDefaults class];
-    SEL selector = NSSelectorFromString(@"lcMainBundle");
-    if (![defaults respondsToSelector:selector]) {
-        return @"My Apps";
-    }
-    NSBundle *bundle = ((id (*)(id, SEL))objc_msgSend)(defaults, selector);
-    if (![bundle isKindOfClass:[NSBundle class]]) {
-        return @"My Apps";
-    }
-    NSString *title = [bundle localizedStringForKey:@"lc.appList.myApps" value:@"My Apps" table:nil];
-    return title.length ? title : @"My Apps";
-}
-
-static UIViewController *LCUpdaterFindAppListController(UIViewController *controller) {
-    if (!controller || !controller.isViewLoaded || !controller.view.window || controller.view.hidden) {
-        return nil;
-    }
-    if ([controller isKindOfClass:[UITabBarController class]]) {
-        return LCUpdaterFindAppListController(((UITabBarController *)controller).selectedViewController);
-    }
-    if ([controller isKindOfClass:[UINavigationController class]]) {
-        UINavigationController *nav = (UINavigationController *)controller;
-        UIViewController *top = nav.topViewController;
-        NSString *title = top.navigationItem.title ?: nav.navigationBar.topItem.title;
-        NSString *className = NSStringFromClass(top.class);
-        BOOL isHosting = [className containsString:@"HostingController"];
-        BOOL titleMatches = [title isEqualToString:LCUpdaterAppListTitle()] || title.length == 0;
-        return nav.viewControllers.count == 1 && isHosting && titleMatches ? top : nil;
-    }
-    for (UIViewController *child in controller.childViewControllers) {
-        UIViewController *found = LCUpdaterFindAppListController(child);
-        if (found) {
-            return found;
-        }
-    }
-    return nil;
-}
-
-static UIViewController *LCUpdaterAppListHost(void) {
-    if (!LCUpdaterIsHostUI()) {
-        return nil;
-    }
-    UIWindowScene *scene = LCUpdaterActiveScene();
-    if (!scene) {
-        return nil;
-    }
-    UIWindow *host = nil;
-    for (UIWindow *window in scene.windows) {
-        if (window.hidden || !window.rootViewController || window.windowLevel != UIWindowLevelNormal) {
-            continue;
-        }
-        host = window;
-        if (window.isKeyWindow) {
-            break;
-        }
-    }
-    if (!host || host.rootViewController.presentedViewController) {
-        return nil;
-    }
-    return LCUpdaterFindAppListController(host.rootViewController);
-}
+// 1.5.17: the Apps-page floating pill is gone; the entry is the
+// "管理" button on LiveContainer's Sources page (LCUpdaterSourcesEntry).
 
 #pragma mark - Helpers
 
@@ -977,7 +896,7 @@ static NSUInteger LCUpdaterSourceWarningCount(LCUpdaterSnapshot *snapshot) {
 
 static void LCUpdaterRefreshAfterSourceChange(void) {
     [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSourcesDidChangeNotification object:nil];
-    [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+    [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
         [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
         [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
     }];
@@ -2956,7 +2875,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 
 - (void)refreshAfterSourceChange {
     __weak typeof(self) weakSelf = self;
-    [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+    [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
         [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
         [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification
                                                             object:snapshot];
@@ -3993,8 +3912,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             // credential, so it may be backed up. The token stays out.
             LCUpdaterGitHubAccountDefaultsKey: [NSString class],
             LCUpdaterLanguageDefaultsKey: [NSString class],
-            kPillSideKey: [NSNumber class],
-            kPillYKey: [NSNumber class],
         };
     });
     return map;
@@ -4576,7 +4493,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         if (![value isKindOfClass:expected]) { continue; }
         [defaults setObject:value forKey:key];
         restored++;
-        if ([key isEqualToString:LCUpdaterLanguageDefaultsKey] || [key isEqualToString:kPillSideKey] || [key isEqualToString:kPillYKey]) {
+        if ([key isEqualToString:LCUpdaterLanguageDefaultsKey]) {
             needsRelaunchNote = YES;
         }
     }
@@ -4590,7 +4507,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     // when the overlay is installed — those two apply next launch.
     [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSourcesDidChangeNotification object:nil];
     __weak typeof(self) weakSelf = self;
-    [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+    [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
         LCUpdaterTokenViewController *controller = weakSelf;
         if (controller) { [controller.tableView reloadData]; }
     }];
@@ -5392,16 +5309,201 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 }
 @end
 
-#pragma mark - Overlay + pill
+#pragma mark - Sources entry (1.5.17)
+
+/// LiveContainer's localized "Sources" title, so the entry button is only
+/// injected on the real Sources tab and works in either language.
+static NSString *LCUpdaterLCSourcesTitle(void) {
+    Class defaults = [NSUserDefaults class];
+    SEL selector = NSSelectorFromString(@"lcMainBundle");
+    if ([defaults respondsToSelector:selector]) {
+        NSBundle *bundle = ((id (*)(id, SEL))objc_msgSend)(defaults, selector);
+        if ([bundle isKindOfClass:[NSBundle class]]) {
+            NSString *title = [bundle localizedStringForKey:@"lc.tabView.sources" value:@"Sources" table:nil];
+            if (title.length) {
+                return title;
+            }
+        }
+    }
+    return @"Sources";
+}
+
+static UITabBarController *LCUpdaterFindHostTabBar(UIViewController *controller) {
+    if (!controller) {
+        return nil;
+    }
+    if ([controller isKindOfClass:[UITabBarController class]]) {
+        return (UITabBarController *)controller;
+    }
+    for (UIViewController *child in controller.childViewControllers) {
+        UITabBarController *found = LCUpdaterFindHostTabBar(child);
+        if (found) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+/// The Sources page currently on screen, or nil (another tab, a pushed
+/// page, a guest app, or one of our own sheets). This runs on a timer, so
+/// it only looks at the tab bar's selected navigation controller.
+static UIViewController *LCUpdaterSourcesHost(void) {
+    if (!LCUpdaterIsHostUI()) {
+        return nil;
+    }
+    UIWindowScene *scene = LCUpdaterActiveScene();
+    if (!scene) {
+        return nil;
+    }
+    UIWindow *host = nil;
+    for (UIWindow *window in scene.windows) {
+        if (window.hidden || !window.rootViewController || window.windowLevel != UIWindowLevelNormal) {
+            continue;
+        }
+        host = window;
+        if (window.isKeyWindow) {
+            break;
+        }
+    }
+    if (!host || host.rootViewController.presentedViewController) {
+        return nil;
+    }
+    UITabBarController *tabs = LCUpdaterFindHostTabBar(host.rootViewController);
+    if (!tabs || ![tabs.selectedViewController isKindOfClass:[UINavigationController class]]) {
+        return nil;
+    }
+    UINavigationController *nav = (UINavigationController *)tabs.selectedViewController;
+    if (nav.viewControllers.count != 1) {
+        return nil;
+    }
+    UIViewController *top = nav.topViewController;
+    NSString *title = top.navigationItem.title ?: top.title;
+    return [title isEqualToString:LCUpdaterLCSourcesTitle()] ? top : nil;
+}
+
+/// Keeps a "管理" button next to LiveContainer's own refresh button on the
+/// Sources page. SwiftUI owns that navigation bar, so the item is re-added
+/// whenever SwiftUI rebuilt the bar without it (the refresh spinner toggles
+/// the leading item). Only the navigation item is touched, never the page's
+/// view hierarchy.
+@interface LCUpdaterSourcesEntry : NSObject
++ (instancetype)sharedEntry;
+- (void)start;
+- (void)stop;
+@end
+
+@implementation LCUpdaterSourcesEntry {
+    NSTimer *_timer;
+    UIBarButtonItem *_manageItem;
+}
+
++ (instancetype)sharedEntry {
+    static LCUpdaterSourcesEntry *instance;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        instance = [[LCUpdaterSourcesEntry alloc] init];
+    });
+    return instance;
+}
+
+- (UIBarButtonItem *)manageItem {
+    if (!_manageItem) {
+        _manageItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"管理")
+                                                      style:UIBarButtonItemStylePlain
+                                                     target:self
+                                                     action:@selector(openSources)];
+    }
+    return _manageItem;
+}
+
+- (void)start {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self start];
+        });
+        return;
+    }
+    if (_timer) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *timer) {
+        [weakSelf attachIfNeeded];
+    }];
+    timer.tolerance = 0.2;
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    _timer = timer;
+    [self attachIfNeeded];
+}
+
+- (void)stop {
+    [_timer invalidate];
+    _timer = nil;
+}
+
+- (void)attachIfNeeded {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self attachIfNeeded];
+        });
+        return;
+    }
+    UIViewController *sources = LCUpdaterSourcesHost();
+    UINavigationItem *item = sources.navigationItem;
+    if (!item) {
+        return;
+    }
+    UIBarButtonItem *button = [self manageItem];
+    NSArray<UIBarButtonItem *> *existing = item.leftBarButtonItems;
+    if (existing.count == 0 && item.leftBarButtonItem) {
+        existing = @[item.leftBarButtonItem];
+    }
+    if ([existing containsObject:button]) {
+        return;
+    }
+    NSMutableArray<UIBarButtonItem *> *items = [existing mutableCopy] ?: [NSMutableArray array];
+    // Directly after LiveContainer's refresh button, never replacing it.
+    [items insertObject:button atIndex:MIN((NSUInteger)1, items.count)];
+    item.leftBarButtonItems = items;
+}
+
+- (void)openSources {
+    UIViewController *host = LCUpdaterHostTopViewController();
+    if (!host || [host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
+        return;
+    }
+    LCUpdaterSourcesViewController *sources =
+        [[LCUpdaterSourcesViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    sources.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                                                      target:sources
+                                                      action:@selector(lc_dismissSourcesModal)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sources];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        if (nav.sheetPresentationController) {
+            nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
+            nav.sheetPresentationController.prefersGrabberVisible = YES;
+        }
+    }
+    [host presentViewController:nav animated:YES completion:nil];
+}
+
+@end
+
+@interface LCUpdaterSourcesViewController (LCUpdaterModal)
+- (void)lc_dismissSourcesModal;
+@end
+
+@implementation LCUpdaterSourcesViewController (LCUpdaterModal)
+- (void)lc_dismissSourcesModal {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+#pragma mark - Manager
 
 @interface LCUpdaterUI ()
-@property (nonatomic, strong) UIView *pill;
-@property (nonatomic, strong) UILabel *badge;
-/// 1.5.1: small red dot at the pill's top-leading corner, shown when a
-/// plugin update is available. The count badge keeps meaning app updates.
-@property (nonatomic, strong) UIView *updateDot;
-@property (nonatomic, strong) NSTimer *visibilityTimer;
-@property (nonatomic, assign) BOOL overlayVisible;
 @property (nonatomic, assign) NSUInteger badgeCount;
 @end
 
@@ -5412,19 +5514,8 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         instance = [[LCUpdaterUI alloc] init];
-        // 1.5.1: refresh the floating-button dot when a plugin update
-        // check finishes (the singleton never deallocates, so no
-        // removal is needed).
-        [[NSNotificationCenter defaultCenter] addObserver:instance
-                                                 selector:@selector(selfUpdateDidChange)
-                                                     name:LCUpdaterSelfUpdateDidChangeNotification
-                                                   object:nil];
     });
     return instance;
-}
-
-- (void)selfUpdateDidChange {
-    [self updateBadgeLabel];
 }
 
 - (void)installOverlay {
@@ -5437,231 +5528,17 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     if (!LCUpdaterIsHostUI()) {
         return;
     }
-    // 1.5.4 (LCGridLayout): the pill is no longer a separate window. It
-    // is mounted inside the host UI's own view hierarchy, so it is on
-    // screen exactly when the host UI is — when a guest app opens, the
-    // host UI leaves the screen and the pill goes with it, with no
-    // visibility logic to get wrong. 1.5.5: mounted on the host tab bar
-    // controller's view (not the app-list page's view), one level above
-    // page overlays like LCGridLayout's grid, so their bring-to-front
-    // ticks cannot fight with ours. The tick below (re)attaches it
-    // whenever SwiftUI rebuilds the page underneath it.
-    // 1.3.0: the pill cannot be hidden, so there is no "disabled" path here.
-    // (LCUpdaterFloatingButtonEnabled() is unconditionally YES.)
-    [self startVisibilityTimer];
+    // 1.5.17: no floating pill any more. The entry is the "管理" button on
+    // LiveContainer's Sources page; the long-press tab-bar fallback stays.
+    [[LCUpdaterSourcesEntry sharedEntry] start];
     LCUpdaterAttachFallbackGestures();
 }
 
-- (void)buildPillInView:(UIView *)view {
-    LCUpdaterFloatingButton *pill = [LCUpdaterFloatingButton buttonWithType:UIButtonTypeSystem];
-    pill.frame = CGRectMake(0, 0, kFloatingButtonSize, kFloatingButtonSize);
-    pill.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.94];
-    pill.layer.cornerRadius = kFloatingButtonSize / 2.0;
-    pill.layer.cornerCurve = kCACornerCurveContinuous;
-    pill.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    pill.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
-    pill.layer.shadowColor = [UIColor blackColor].CGColor;
-    pill.layer.shadowOpacity = 0.18;
-    pill.layer.shadowRadius = 7;
-    pill.layer.shadowOffset = CGSizeMake(0, 3);
-    pill.userInteractionEnabled = YES;
-    pill.accessibilityTraits = UIAccessibilityTraitButton;
-
-    UIImageSymbolConfiguration *symbolConfig = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.circle.fill" withConfiguration:symbolConfig]];
-    icon.tintColor = UIColor.whiteColor;
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    [pill addSubview:icon];
-
-    UILabel *badge = [[UILabel alloc] init];
-    badge.font = [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightBold];
-    badge.textColor = UIColor.whiteColor;
-    badge.backgroundColor = [UIColor systemRedColor];
-    badge.textAlignment = NSTextAlignmentCenter;
-    badge.layer.cornerRadius = 9;
-    badge.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    badge.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72].CGColor;
-    badge.clipsToBounds = YES;
-    badge.hidden = YES;
-    badge.translatesAutoresizingMaskIntoConstraints = NO;
-    [pill addSubview:badge];
-
-    // 1.5.1: plugin-update dot — top-leading corner, opposite the count
-    // badge. 10pt; the pill's own size/shape/icon/drag are untouched.
-    UIView *updateDot = [[UIView alloc] init];
-    updateDot.backgroundColor = [UIColor systemRedColor];
-    updateDot.layer.cornerRadius = 5;
-    updateDot.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
-    updateDot.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72].CGColor;
-    updateDot.clipsToBounds = YES;
-    updateDot.hidden = YES;
-    updateDot.translatesAutoresizingMaskIntoConstraints = NO;
-    [pill addSubview:updateDot];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [icon.centerXAnchor constraintEqualToAnchor:pill.centerXAnchor],
-        [icon.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor],
-        [icon.widthAnchor constraintEqualToConstant:19],
-        [icon.heightAnchor constraintEqualToConstant:19],
-        [badge.topAnchor constraintEqualToAnchor:pill.topAnchor constant:-3],
-        [badge.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:3],
-        [badge.widthAnchor constraintEqualToConstant:18],
-        [badge.heightAnchor constraintEqualToConstant:18],
-        [updateDot.topAnchor constraintEqualToAnchor:pill.topAnchor constant:-3],
-        [updateDot.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:-3],
-        [updateDot.widthAnchor constraintEqualToConstant:10],
-        [updateDot.heightAnchor constraintEqualToConstant:10],
-    ]];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(presentManager)];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
-    // 1.3.0: no long-press-to-hide on the pill itself — the pill cannot be
-    // hidden, so there is nothing to hide it into. Drag (snap) and tap stay.
-    [pill addGestureRecognizer:tap];
-    [pill addGestureRecognizer:pan];
-    [view addSubview:pill];
-    _pill = pill;
-    _badge = badge;
-    _updateDot = updateDot;
-    [self updateBadgeLabel];
-    [self layoutPillInBounds:view.bounds animated:NO];
-}
-
-- (void)layoutPillInBounds:(CGRect)bounds animated:(BOOL)animated {
-    if (!_pill) {
-        return;
-    }
-    UIEdgeInsets insets = UIEdgeInsetsZero;
-    if (@available(iOS 11.0, *)) {
-        insets = _pill.superview ? _pill.superview.safeAreaInsets : UIEdgeInsetsZero;
-    }
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL snapRight = YES;
-    if ([defaults objectForKey:kPillSideKey]) {
-        snapRight = [defaults boolForKey:kPillSideKey];
-    }
-    CGFloat width = kFloatingButtonSize;
-    CGFloat height = kFloatingButtonSize;
-    CGFloat minY = insets.top + kFloatingButtonMargin;
-    CGFloat bottomClearance = snapRight ? kFloatingButtonBottomClearance : kFloatingButtonMargin;
-    CGFloat maxY = CGRectGetHeight(bounds) - insets.bottom - height - bottomClearance;
-    if (maxY < minY) {
-        maxY = minY;
-    }
-    CGFloat y = [defaults objectForKey:kPillYKey] ? [defaults floatForKey:kPillYKey] : (minY + (maxY - minY) * 0.28);
-    y = MIN(MAX(y, minY), maxY);
-    CGFloat x = snapRight ? (CGRectGetWidth(bounds) - insets.right - width - kFloatingButtonMargin) : (insets.left + kFloatingButtonMargin);
-    CGRect frame = CGRectMake(x, y, width, height);
-    void (^apply)(void) = ^{
-        self.pill.frame = frame;
-    };
-    if (animated) {
-        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseInOut animations:apply completion:nil];
-    } else {
-        apply();
-    }
-}
-
-- (void)handlePan:(UIPanGestureRecognizer *)pan {
-    UIView *view = _pill.superview;
-    if (!view || !_pill) {
-        return;
-    }
-    CGPoint translation = [pan translationInView:view];
-    if (pan.state == UIGestureRecognizerStateChanged) {
-        CGPoint center = _pill.center;
-        center.x += translation.x;
-        center.y += translation.y;
-        _pill.center = center;
-        [pan setTranslation:CGPointZero inView:view];
-    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
-        CGRect bounds = view.bounds;
-        BOOL snapRight = _pill.center.x > CGRectGetMidX(bounds);
-        [[NSUserDefaults standardUserDefaults] setBool:snapRight forKey:kPillSideKey];
-        [[NSUserDefaults standardUserDefaults] setFloat:(float)_pill.frame.origin.y forKey:kPillYKey];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        LCUpdaterLightHaptic();
-        [self layoutPillInBounds:bounds animated:YES];
-    }
-}
-
 - (void)removeOverlay {
-    [self stopVisibilityTimer];
-    [_pill removeFromSuperview];
-    _pill = nil;
-    _badge = nil;
-    _updateDot = nil;
-    _overlayVisible = NO;
-}
-
-- (void)startVisibilityTimer {
-    [self stopVisibilityTimer];
-    __weak typeof(self) weakSelf = self;
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.15 repeats:YES block:^(__unused NSTimer *timer) {
-        [weakSelf updateOverlayVisibility];
-    }];
-    timer.tolerance = 0.04;
-    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-    _visibilityTimer = timer;
-    [self updateOverlayVisibility];
-}
-
-- (void)stopVisibilityTimer {
-    [_visibilityTimer invalidate];
-    _visibilityTimer = nil;
-}
-
-- (void)updateOverlayVisibility {
-    // 1.5.5 (LCGridLayout LGTick): every tick, find the host app-list
-    // page and make sure the pill is attached and on top. 1.5.4 mounted
-    // the pill on the app-list page's own view — the same view
-    // LCGridLayout mounts its grid overlay on — so the two ticks fought
-    // for the front every 0.1s/0.15s: the pill was alternately covered
-    // by the grid overlay (flicker) and its taps were stolen by the
-    // grid's icons. The pill now mounts on the host tab bar
-    // controller's view, one level above the page: structurally above
-    // LCGridLayout's overlay (and any other page overlay), so the two
-    // ticks no longer share a superview and cannot fight. The pill
-    // still disappears with the host UI, because the whole tab bar
-    // controller leaves the screen when a guest app opens, and the
-    // hidden flag below still limits it to the Apps page. SwiftUI
-    // rebuilds the page under us; re-attaching here (at most every
-    // 0.15s) is what keeps the pill alive across rebuilds. When the
-    // host page is not on screen (guest app, another tab, pushed
-    // page), the pill simply rides along off-screen — it is never
-    // hidden explicitly for that case. The hidden flag below only
-    // covers our own manager sheet, which presents over the host page.
-    UIViewController *hostVC = LCUpdaterAppListHost();
-    UIView *attachView = hostVC.tabBarController.view ?: hostVC.view;
-    if (hostVC) {
-        if (!_pill) {
-            [self buildPillInView:attachView];
-        } else if (_pill.superview != attachView) {
-            [attachView addSubview:_pill];
-        }
-        if (_pill.superview == attachView && attachView.subviews.lastObject != _pill) {
-            [attachView bringSubviewToFront:_pill];
-        }
-    }
-    BOOL visible = LCUpdaterFloatingButtonEnabled() && hostVC != nil;
-    if (visible != _overlayVisible) {
-        // Visibility flipped: lay out only now (never every 0.15s tick), and
-        // re-attach the long-press fallback — a tab bar that only exists now
-        // gets its recognizer. Attach itself is throttled to once per 2s.
-        LCUpdaterAttachFallbackGestures();
-        if (visible && hostVC) {
-            [self layoutPillInBounds:attachView.bounds animated:NO];
-        }
-    }
-    if (_pill) {
-        _pill.hidden = !visible;
-    }
-    _overlayVisible = visible;
+    [[LCUpdaterSourcesEntry sharedEntry] stop];
 }
 
 - (void)reloadOverlayPreference {
-    // 1.3.0: the pill is always on; "preference" is just (re)installing it.
     [self installOverlay];
 }
 
@@ -5673,40 +5550,6 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     _badgeCount = snapshot.updateCount;
-    [self updateBadgeLabel];
-    // Badge text changed; position did not — visibility/layout is owned by
-    // updateOverlayVisibility, which only lays out when visibility flips.
-    [self updateOverlayVisibility];
-}
-
-- (void)updateBadgeLabel {
-    if (!_badge) {
-        return;
-    }
-    if (_badgeCount == 0) {
-        _badge.hidden = YES;
-        _badge.text = nil;
-    } else {
-        _badge.hidden = NO;
-        _badge.text = _badgeCount > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount];
-    }
-    // 1.5.1: plugin-update dot — shown when the self-update check found
-    // a newer plugin version; hidden otherwise. It is a separate view
-    // from the app-update count badge above.
-    BOOL pluginUpdate = [LCUpdaterSelfUpdate sharedUpdater].latestInfo.isNewer;
-    if (_updateDot) {
-        _updateDot.hidden = !pluginUpdate;
-    }
-    if (_badgeCount == 0 && !pluginUpdate) {
-        _pill.accessibilityLabel = LCLocalized(@"更新");
-    } else if (pluginUpdate) {
-        _pill.accessibilityLabel = _badgeCount == 0
-            ? LCLocalized(@"插件有新版本")
-            : LCLocalizedFormat(@"有 %lu 个更新，插件有新版本", _badgeCount);
-    } else {
-        _pill.accessibilityLabel = LCLocalizedFormat(@"有 %lu 个更新", _badgeCount);
-    }
-    _pill.accessibilityHint = LCLocalized(@"轻触打开更新界面，拖动调整位置");
 }
 
 - (void)presentManager {
@@ -5727,11 +5570,6 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
         return;
     }
-    // 1.5.4: the pill is a subview of the host page now, not its own
-    // window — hide the button itself while the manager is up. The
-    // tick re-shows it when the manager is dismissed.
-    _pill.hidden = YES;
-    _overlayVisible = NO;
     UITabBarController *tabs = [self makeTabBar];
     // 1.5.2: the sheet's grabber sits on the same row as the navigation
     // bar's buttons and overlaps the Update All button (reported on
@@ -5751,16 +5589,14 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     }
     [host presentViewController:tabs animated:YES completion:nil];
     if (![LCUpdaterService sharedService].latestSnapshot) {
-        [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+        [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
             [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
             [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
         }];
     }
     // 1.5.1: auto-check for a plugin update on first presentation per
     // launch (not on every tap / tab switch). checkForUpdateForced:NO
-    // already throttles to one network check per 30 minutes and posts
-    // LCUpdaterSelfUpdateDidChangeNotification, which drives the
-    // floating-button dot; no alert is shown here.
+    // already throttles to one network check per 30 minutes.
     static BOOL autoCheckedPluginUpdate = NO;
     if (!autoCheckedPluginUpdate) {
         autoCheckedPluginUpdate = YES;
@@ -5806,13 +5642,11 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     return tabs;
 }
 
-/// 1.5.1: every tab is an entry point. Selecting a tab — switching from
-/// another tab or re-tapping the current one — returns it to its root
-/// page (Updates / Installed / Sources / Tweaks / Settings main page).
-/// Animated NO: this is a tab switch, not a navigation. The pop runs
-/// synchronously at selection time, so programmatic flows that select a
-/// tab and then push (LCUpdaterOpenSourceManagement / Detail) are
-/// unaffected: their pushes happen after the selection.
+/// 1.5.1: every tab is an entry point. Selecting a tab returns it to its
+/// root page (Updates / Installed / Sources / Tweaks / Settings). Animated
+/// NO: this is a tab switch, not a navigation. The pop runs synchronously
+/// at selection time, so programmatic flows that select a tab and then push
+/// (LCUpdaterOpenSourceManagement / Detail) are unaffected.
 - (void)tabBarController:(UITabBarController *)tabBarController
  didSelectViewController:(UIViewController *)viewController {
     if ([viewController isKindOfClass:[UINavigationController class]]) {
@@ -5821,6 +5655,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 }
 
 @end
+
 
 #pragma mark - Tweaks
 

@@ -29,20 +29,6 @@ static BOOL LCUpdaterIsLegacyEntryIdentifier(id value) {
     return last.length && [last caseInsensitiveCompare:LCUpdaterLegacyEntryFolderName] == NSOrderedSame;
 }
 
-// 1.3.0 product decision: the pill is always on. The old switch lived in
-// NSUserDefaults, so reinstalling 1.2.5 could never reset it — a user who had
-// turned it off was locked out (reinstall restored the same OFF). Returning
-// YES unconditionally is the deadlock fix: installing 1.3.0 always brings
-// the pill back, whatever the old value was.
-BOOL LCUpdaterFloatingButtonEnabled(void) {
-    return YES;
-}
-
-void LCUpdaterSetFloatingButtonEnabled(BOOL enabled) {
-    // No-op since 1.3.0: there is no longer a setting to change.
-    (void)enabled;
-}
-
 void LCUpdaterClearLegacyFloatingButtonPreference(void) {
     // Delete the stale key so no old NO can ever take effect again.
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:LCUpdaterShowFloatingButtonDefaultsKey];

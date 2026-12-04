@@ -61,6 +61,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)refreshAllWithCompletion:(void (^)(LCUpdaterSnapshot *snapshot))completion;
 
+/// 1.5.17: like refreshAllWithCompletion:, but a source whose shared cache
+/// file is younger than the TTL (15 min) is not re-fetched. This is what the
+/// launch/foreground refresh and source-list changes use, so opening the
+/// plugin or LiveContainer no longer re-downloads every source.
+- (void)refreshAllIfNeededWithCompletion:(void (^)(LCUpdaterSnapshot *snapshot))completion;
+
+/// 1.5.17: builds a snapshot from the caches already on disk (no network)
+/// and installs it when nothing is loaded yet — instant first paint after a
+/// relaunch, offline included. Runs off the main thread; completion is on
+/// the main queue.
+- (void)loadCachedSnapshotWithCompletion:(void (^ _Nullable)(LCUpdaterSnapshot * _Nullable snapshot))completion;
+
 /// Reload only one source (network + cache fallback) and merge its status into
 /// the latest snapshot, instead of re-fetching every source. If there is no
 /// latest snapshot yet, this falls back to a full refresh.

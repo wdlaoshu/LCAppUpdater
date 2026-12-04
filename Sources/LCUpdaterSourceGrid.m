@@ -17,6 +17,7 @@
 #import <objc/runtime.h>
 #import "LCUpdaterCore.h"
 #import "LCUpdaterService.h"
+#import "LCUpdaterUI.h"
 
 #pragma mark - Constants & Keys
 
@@ -1041,6 +1042,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 @property (nonatomic, strong) UIButton *backButton;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *refreshButton;
+@property (nonatomic, strong) UIButton *pluginSourcesButton;
 @property (nonatomic, strong) UIButton *modeButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -1102,6 +1104,14 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     [_refreshButton addTarget:self action:@selector(tapRefresh) forControlEvents:UIControlEventTouchUpInside];
     _refreshButton.translatesAutoresizingMaskIntoConstraints = NO;
 
+    // 1.5.19: direct entry to the plugin's own Sources page (add / remove /
+    // per-source status) instead of asking the user to long-press the tab bar.
+    _pluginSourcesButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_pluginSourcesButton setImage:[UIImage systemImageNamed:@"tray.full"] forState:UIControlStateNormal];
+    _pluginSourcesButton.accessibilityLabel = @"插件软件源";
+    [_pluginSourcesButton addTarget:self action:@selector(tapPluginSources) forControlEvents:UIControlEventTouchUpInside];
+    _pluginSourcesButton.translatesAutoresizingMaskIntoConstraints = NO;
+
     _modeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_modeButton setImage:[UIImage systemImageNamed:@"square.grid.2x2"] forState:UIControlStateNormal];
     [_modeButton addTarget:self action:@selector(tapCycleLayout) forControlEvents:UIControlEventTouchUpInside];
@@ -1115,6 +1125,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     [_topBar addSubview:_backButton];
     [_topBar addSubview:_titleLabel];
     [_topBar addSubview:_refreshButton];
+    [_topBar addSubview:_pluginSourcesButton];
     [_topBar addSubview:_modeButton];
     [_topBar addSubview:_settingsButton];
 
@@ -1187,7 +1198,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 
         [_titleLabel.leadingAnchor constraintEqualToAnchor:_topBar.leadingAnchor constant:2],
         [_titleLabel.centerYAnchor constraintEqualToAnchor:_topBar.centerYAnchor],
-        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_refreshButton.leadingAnchor constant:-8],
+        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_pluginSourcesButton.leadingAnchor constant:-8],
 
         [_settingsButton.trailingAnchor constraintEqualToAnchor:_topBar.trailingAnchor],
         [_settingsButton.centerYAnchor constraintEqualToAnchor:_topBar.centerYAnchor],
@@ -1200,6 +1211,10 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
         [_refreshButton.trailingAnchor constraintEqualToAnchor:_modeButton.leadingAnchor constant:-6],
         [_refreshButton.centerYAnchor constraintEqualToAnchor:_topBar.centerYAnchor],
         [_refreshButton.widthAnchor constraintEqualToConstant:34],
+
+        [_pluginSourcesButton.trailingAnchor constraintEqualToAnchor:_refreshButton.leadingAnchor constant:-6],
+        [_pluginSourcesButton.centerYAnchor constraintEqualToAnchor:_topBar.centerYAnchor],
+        [_pluginSourcesButton.widthAnchor constraintEqualToConstant:34],
 
         [_searchBar.topAnchor constraintEqualToAnchor:_topBar.bottomAnchor constant:2],
         [_searchBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:6],
@@ -1336,6 +1351,10 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 
 - (void)tapRefresh {
     [self reloadSourcesForce:YES];
+}
+
+- (void)tapPluginSources {
+    [[LCUpdaterUI sharedUI] presentSourcesPage];
 }
 
 - (void)tapCycleLayout {

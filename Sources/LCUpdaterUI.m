@@ -3272,7 +3272,10 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)close {
-    [self.tabBarController dismissViewControllerAnimated:YES completion:nil];
+    // Inside the manager this dismisses the whole sheet; presented on its own
+    // (from the grid's plugin-sources button) it dismisses just this page.
+    UIViewController *presenter = self.tabBarController ?: self.presentingViewController;
+    [presenter dismissViewControllerAnimated:YES completion:nil];
 }
 /// 1.5.1: same Add Source flow as 源管理 (LCUpdaterPresentAddSource).
 - (void)addSource {
@@ -5410,6 +5413,37 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         autoCheckedPluginUpdate = YES;
         [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:NO completion:nil];
     }
+}
+
+- (void)presentSourcesPage {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentSourcesPage];
+        });
+        return;
+    }
+    if (!LCUpdaterIsHostUI()) {
+        return;
+    }
+    UIViewController *host = LCUpdaterHostTopViewController();
+    if (!host) {
+        return;
+    }
+    if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||
+        [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
+        return;
+    }
+    LCUpdaterBrowseViewController *browse =
+        [[LCUpdaterBrowseViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:browse];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        if (nav.sheetPresentationController) {
+            nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
+            nav.sheetPresentationController.prefersGrabberVisible = YES;
+        }
+    }
+    [host presentViewController:nav animated:YES completion:nil];
 }
 
 - (UITabBarController *)makeTabBar {
